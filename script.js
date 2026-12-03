@@ -5,8 +5,8 @@ const ctx = canvas.getContext('2d');
 const penColor = 'rgb(176, 225, 255)';
 
 let strokes = [];
-let currentStroke = [];
-let drawing = false;
+let currentStroke = null;
+let shiftHeld = false;
 let smoothX = null;
 let smoothY = null;
 
@@ -46,16 +46,15 @@ async function toggleFullscreen() {
   }
 }
 
-function clearCanvas() {
-  strokes = [];
-  currentStroke = [];
-  drawing = false;
-}
-
 window.addEventListener('keydown', (e) => {
+  if (e.key === 'Shift') {
+    shiftHeld = true;
+  }
+
   if (e.code === 'Space') {
     e.preventDefault();
-    clearCanvas();
+    strokes = [];
+    currentStroke = null;
   }
 
   if (e.key.toLowerCase() === 'f' && !e.repeat) {
@@ -63,30 +62,20 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-// MediaPipe hand landmark indices:
-// Index: tip=8, pip=6 | Middle: tip=12, pip=10 | Ring: tip=16, pip=14 | Pinky: tip=20, pip=18
-function isFingerExtended(landmarks, tipIdx, pipIdx) {
-  return landmarks[tipIdx].y < landmarks[pipIdx].y - 0.01;
-}
-
-function getGestureMode(landmarks) {
-  const indexUp = isFingerExtended(landmarks, 8, 6);
-  const middleUp = isFingerExtended(landmarks, 12, 10);
-  const ringUp = isFingerExtended(landmarks, 16, 14);
-  const pinkyUp = isFingerExtended(landmarks, 20, 18);
-
-  const otherFingersUp = [middleUp, ringUp, pinkyUp].filter(Boolean).length;
-
-  // Draw when index finger is raised and hand isn't wide open (2+ other fingers up)
-  if (indexUp && otherFingersUp <= 1) {
-    return 'draw';
+window.addEventListener('keyup', (e) => {
+  if (e.key === 'Shift') {
+    shiftHeld = false;
+    currentStroke = null;
   }
+});
 
-  // Open palm / 2+ other fingers raised or index lowered -> hover / lift pen
-  return 'hover';
-}
+window.addEventListener('blur', () => {
+  shiftHeld = false;
+  currentStroke = null;
+});
 
 function drawStrokes() {
+  ctx.save();
   ctx.shadowColor = penColor;
   ctx.shadowBlur = 15;
   ctx.strokeStyle = penColor;
@@ -95,7 +84,7 @@ function drawStrokes() {
   ctx.lineJoin = 'round';
 
   for (const stroke of strokes) {
-    if (stroke.length === 0) continue;
+    if (!stroke || stroke.length === 0) continue;
     ctx.beginPath();
     for (let i = 0; i < stroke.length; i++) {
       if (i === 0) ctx.moveTo(stroke[i].x, stroke[i].y);
@@ -103,15 +92,21 @@ function drawStrokes() {
     }
     ctx.stroke();
   }
+
+  ctx.restore();
 }
 
-function drawCursor(isDrawingMode) {
+function drawCursor() {
+  if (smoothX === null || smoothY === null) return;
+
+  ctx.save();
   ctx.beginPath();
-  ctx.arc(smoothX, smoothY, isDrawingMode ? 7 : 5, 0, Math.PI * 2);
+  ctx.arc(smoothX, smoothY, 6, 0, Math.PI * 2);
   ctx.shadowColor = penColor;
   ctx.shadowBlur = 15;
-  ctx.fillStyle = isDrawingMode ? '#FFFFFF' : penColor;
+  ctx.fillStyle = shiftHeld ? '#FFFFFF' : penColor;
   ctx.fill();
+  ctx.restore();
 }
 
 function onResults(results) {
@@ -120,18 +115,15 @@ function onResults(results) {
 
   drawStrokes();
 
-  if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) {
-    drawing = false;
+  const handsList = results && results.multiHandLandmarks;
+  if (!handsList || handsList.length === 0 || !handsList[0][8]) {
+    currentStroke = null;
     smoothX = null;
     smoothY = null;
-    ctx.shadowBlur = 0;
     return;
   }
 
-  const landmarks = results.multiHandLandmarks[0];
-  const mode = getGestureMode(landmarks);
-
-  const tip = landmarks[8];
+  const tip = handsList[0][8];
   const x = tip.x * canvas.width;
   const y = tip.y * canvas.height;
 
@@ -139,25 +131,21 @@ function onResults(results) {
     smoothX = x;
     smoothY = y;
   } else {
-    smoothX += (x - smoothX) * 0.25;
-    smoothY += (y - smoothY) * 0.25;
+    smoothX += (x - smoothX) * 0.45;
+    smoothY += (y - smoothY) * 0.45;
   }
 
-  const shouldDraw = mode === 'draw';
-  drawCursor(shouldDraw);
+  drawCursor();
 
-  if (shouldDraw) {
-    if (!drawing) {
-      drawing = true;
+  if (shiftHeld) {
+    if (!currentStroke) {
       currentStroke = [];
       strokes.push(currentStroke);
     }
     currentStroke.push({ x: smoothX, y: smoothY });
   } else {
-    drawing = false;
+    currentStroke = null;
   }
-
-  ctx.shadowBlur = 0;
 }
 
 const hands = new Hands({
@@ -167,8 +155,8 @@ const hands = new Hands({
 hands.setOptions({
   maxNumHands: 1,
   modelComplexity: 1,
-  minDetectionConfidence: 0.6,
-  minTrackingConfidence: 0.6
+  minDetectionConfidence: 0.5,
+  minTrackingConfidence: 0.5
 });
 
 hands.onResults(onResults);
