@@ -8,6 +8,7 @@ let strokes = [];
 let currentStroke = null;
 let smoothX = null;
 let smoothY = null;
+let lastClearTime = 0;
 
 function resizeCanvas() {
   const oldWidth = canvas.width || window.innerWidth;
@@ -70,14 +71,26 @@ function isFingerExtended(landmarks, tipIdx, pipIdx) {
   return dist(landmarks[tipIdx], wrist) > dist(landmarks[pipIdx], wrist) * 1.1;
 }
 
-function shouldDrawWithHand(landmarks) {
+function getHandMode(landmarks) {
   const indexUp = isFingerExtended(landmarks, 8, 6);
   const middleUp = isFingerExtended(landmarks, 12, 10);
   const ringUp = isFingerExtended(landmarks, 16, 14);
   const pinkyUp = isFingerExtended(landmarks, 20, 18);
 
-  const otherExtendedCount = [middleUp, ringUp, pinkyUp].filter(Boolean).length;
-  return indexUp && otherExtendedCount === 0;
+  const extendedCount = [indexUp, middleUp, ringUp, pinkyUp].filter(Boolean).length;
+
+  // Fist (no fingers extended) -> erase / clear canvas
+  if (extendedCount === 0) {
+    return 'clear';
+  }
+
+  // Index pointing alone (only index extended) -> draw
+  if (indexUp && extendedCount === 1) {
+    return 'draw';
+  }
+
+  // Any other pose (open hand, etc.) -> pause / hover
+  return 'hover';
 }
 
 function drawStrokes() {
@@ -130,7 +143,16 @@ function onResults(results) {
   }
 
   const landmarks = handsList[0];
-  const isDrawing = shouldDrawWithHand(landmarks);
+  const mode = getHandMode(landmarks);
+
+  if (mode === 'clear') {
+    const now = Date.now();
+    if (now - lastClearTime > 1500) {
+      clearCanvas();
+      lastClearTime = now;
+    }
+    currentStroke = null;
+  }
 
   const tip = landmarks[8];
   const x = tip.x * canvas.width;
@@ -146,9 +168,9 @@ function onResults(results) {
     if (jumpDist > maxJump) {
       smoothX = x;
       smoothY = y;
-      currentStroke = isDrawing ? [{ x: smoothX, y: smoothY }] : null;
+      currentStroke = mode === 'draw' ? [{ x: smoothX, y: smoothY }] : null;
       if (currentStroke) strokes.push(currentStroke);
-      drawCursor(isDrawing);
+      drawCursor(mode === 'draw');
       return;
     }
 
@@ -156,6 +178,7 @@ function onResults(results) {
     smoothY += (y - smoothY) * 0.25;
   }
 
+  const isDrawing = mode === 'draw';
   drawCursor(isDrawing);
 
   if (isDrawing) {
