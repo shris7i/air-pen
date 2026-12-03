@@ -6,9 +6,9 @@ const penColor = 'rgb(176, 225, 255)';
 
 let strokes = [];
 let currentStroke = null;
-let shiftHeld = false;
 let smoothX = null;
 let smoothY = null;
+let lastClearTime = 0;
 
 function resizeCanvas() {
   const oldWidth = canvas.width || window.innerWidth;
@@ -46,19 +46,16 @@ async function toggleFullscreen() {
   }
 }
 
-window.addEventListener('keydown', (e) => {
-  if (e.key === 'Shift') {
-    if (!shiftHeld) {
-      shiftHeld = true;
-      currentStroke = [];
-      strokes.push(currentStroke);
-    }
-  }
+function clearCanvas() {
+  strokes = [];
+  currentStroke = null;
+}
 
+// Optional keyboard shortcuts still work alongside hand gestures
+window.addEventListener('keydown', (e) => {
   if (e.code === 'Space') {
     e.preventDefault();
-    strokes = [];
-    currentStroke = null;
+    clearCanvas();
   }
 
   if (e.key.toLowerCase() === 'f' && !e.repeat) {
@@ -66,17 +63,36 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-window.addEventListener('keyup', (e) => {
-  if (e.key === 'Shift') {
-    shiftHeld = false;
-    currentStroke = null;
-  }
-});
+function dist(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
 
-window.addEventListener('blur', () => {
-  shiftHeld = false;
-  currentStroke = null;
-});
+// Compare fingertip-to-wrist distance vs PIP knuckle-to-wrist distance
+// Works reliably even when your hand is angled or tilted
+function isFingerExtended(landmarks, tipIdx, pipIdx) {
+  const wrist = landmarks[0];
+  return dist(landmarks[tipIdx], wrist) > dist(landmarks[pipIdx], wrist) * 1.08;
+}
+
+function getHandMode(landmarks) {
+  const indexUp = isFingerExtended(landmarks, 8, 6);
+  const middleUp = isFingerExtended(landmarks, 12, 10);
+  const ringUp = isFingerExtended(landmarks, 16, 14);
+  const pinkyUp = isFingerExtended(landmarks, 20, 18);
+
+  // Peace sign (index + middle up, ring + pinky down) -> clear canvas
+  if (indexUp && middleUp && !ringUp && !pinkyUp) {
+    return 'clear';
+  }
+
+  // Index finger up alone (other three fingers curled) -> draw
+  if (indexUp && !middleUp && !ringUp && !pinkyUp) {
+    return 'draw';
+  }
+
+  // Open hand or other poses -> hover / lift pen
+  return 'hover';
+}
 
 function drawStrokes() {
   ctx.save();
@@ -100,15 +116,15 @@ function drawStrokes() {
   ctx.restore();
 }
 
-function drawCursor() {
+function drawCursor(isDrawing) {
   if (smoothX === null || smoothY === null) return;
 
   ctx.save();
   ctx.beginPath();
-  ctx.arc(smoothX, smoothY, 6, 0, Math.PI * 2);
+  ctx.arc(smoothX, smoothY, isDrawing ? 7 : 5, 0, Math.PI * 2);
   ctx.shadowColor = penColor;
   ctx.shadowBlur = 15;
-  ctx.fillStyle = shiftHeld ? '#FFFFFF' : penColor;
+  ctx.fillStyle = isDrawing ? '#FFFFFF' : penColor;
   ctx.fill();
   ctx.restore();
 }
@@ -121,12 +137,25 @@ function onResults(results) {
 
   const handsList = results && results.multiHandLandmarks;
   if (!handsList || handsList.length === 0 || !handsList[0][8]) {
+    currentStroke = null;
     smoothX = null;
     smoothY = null;
     return;
   }
 
-  const tip = handsList[0][8];
+  const landmarks = handsList[0];
+  const mode = getHandMode(landmarks);
+
+  if (mode === 'clear') {
+    const now = Date.now();
+    if (now - lastClearTime > 1500) {
+      clearCanvas();
+      lastClearTime = now;
+    }
+    currentStroke = null;
+  }
+
+  const tip = landmarks[8];
   const x = tip.x * canvas.width;
   const y = tip.y * canvas.height;
 
@@ -140,10 +169,9 @@ function onResults(results) {
     if (jumpDist > maxJump) {
       smoothX = x;
       smoothY = y;
-      if (shiftHeld) {
-        currentStroke = [{ x: smoothX, y: smoothY }];
-        strokes.push(currentStroke);
-      }
+      currentStroke = mode === 'draw' ? [{ x: smoothX, y: smoothY }] : null;
+      if (currentStroke) strokes.push(currentStroke);
+      drawCursor(mode === 'draw');
       return;
     }
 
@@ -151,14 +179,17 @@ function onResults(results) {
     smoothY += (y - smoothY) * 0.25;
   }
 
-  drawCursor();
+  const isDrawing = mode === 'draw';
+  drawCursor(isDrawing);
 
-  if (shiftHeld) {
+  if (isDrawing) {
     if (!currentStroke) {
       currentStroke = [];
       strokes.push(currentStroke);
     }
     currentStroke.push({ x: smoothX, y: smoothY });
+  } else {
+    currentStroke = null;
   }
 }
 
@@ -169,8 +200,8 @@ const hands = new Hands({
 hands.setOptions({
   maxNumHands: 1,
   modelComplexity: 1,
-  minDetectionConfidence: 0.5,
-  minTrackingConfidence: 0.5
+  minDetectionConfidence: 0.6,
+  minTrackingConfidence: 0.6
 });
 
 hands.onResults(onResults);
