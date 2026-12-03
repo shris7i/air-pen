@@ -51,7 +51,6 @@ function clearCanvas() {
   currentStroke = null;
 }
 
-// Optional keyboard shortcuts still work alongside hand gestures
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Space') {
     e.preventDefault();
@@ -67,30 +66,36 @@ function dist(a, b) {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
-// Compare fingertip-to-wrist distance vs PIP knuckle-to-wrist distance
-// Works reliably even when your hand is angled or tilted
 function isFingerExtended(landmarks, tipIdx, pipIdx) {
   const wrist = landmarks[0];
-  return dist(landmarks[tipIdx], wrist) > dist(landmarks[pipIdx], wrist) * 1.08;
+  return dist(landmarks[tipIdx], wrist) > dist(landmarks[pipIdx], wrist) * 1.12;
+}
+
+function isThumbExtended(landmarks) {
+  const pinkyBase = landmarks[17];
+  return dist(landmarks[4], pinkyBase) > dist(landmarks[2], pinkyBase) * 1.15;
 }
 
 function getHandMode(landmarks) {
+  const thumbUp = isThumbExtended(landmarks);
   const indexUp = isFingerExtended(landmarks, 8, 6);
   const middleUp = isFingerExtended(landmarks, 12, 10);
   const ringUp = isFingerExtended(landmarks, 16, 14);
   const pinkyUp = isFingerExtended(landmarks, 20, 18);
 
-  // Peace sign (index + middle up, ring + pinky down) -> clear canvas
-  if (indexUp && middleUp && !ringUp && !pinkyUp) {
+  const otherExtendedCount = [middleUp, ringUp, pinkyUp].filter(Boolean).length;
+
+  // All 5 fingers extended -> clear ("tear") canvas
+  if (thumbUp && indexUp && middleUp && ringUp && pinkyUp) {
     return 'clear';
   }
 
-  // Index finger up alone (other three fingers curled) -> draw
-  if (indexUp && !middleUp && !ringUp && !pinkyUp) {
+  // Index finger pointing alone -> draw
+  if (indexUp && otherExtendedCount === 0) {
     return 'draw';
   }
 
-  // Open hand or other poses -> hover / lift pen
+  // Any other pose -> hover / lift pen
   return 'hover';
 }
 
