@@ -48,7 +48,11 @@ async function toggleFullscreen() {
 
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Shift') {
-    shiftHeld = true;
+    if (!shiftHeld) {
+      shiftHeld = true;
+      currentStroke = [];
+      strokes.push(currentStroke);
+    }
   }
 
   if (e.code === 'Space') {
@@ -117,7 +121,6 @@ function onResults(results) {
 
   const handsList = results && results.multiHandLandmarks;
   if (!handsList || handsList.length === 0 || !handsList[0][8]) {
-    currentStroke = null;
     smoothX = null;
     smoothY = null;
     return;
@@ -127,12 +130,25 @@ function onResults(results) {
   const x = tip.x * canvas.width;
   const y = tip.y * canvas.height;
 
-  if (smoothX === null) {
+  if (smoothX === null || smoothY === null) {
     smoothX = x;
     smoothY = y;
   } else {
-    smoothX += (x - smoothX) * 0.45;
-    smoothY += (y - smoothY) * 0.45;
+    const jumpDist = Math.hypot(x - smoothX, y - smoothY);
+    const maxJump = Math.min(canvas.width, canvas.height) * 0.22;
+
+    if (jumpDist > maxJump) {
+      smoothX = x;
+      smoothY = y;
+      if (shiftHeld) {
+        currentStroke = [{ x: smoothX, y: smoothY }];
+        strokes.push(currentStroke);
+      }
+      return;
+    }
+
+    smoothX += (x - smoothX) * 0.25;
+    smoothY += (y - smoothY) * 0.25;
   }
 
   drawCursor();
@@ -143,8 +159,6 @@ function onResults(results) {
       strokes.push(currentStroke);
     }
     currentStroke.push({ x: smoothX, y: smoothY });
-  } else {
-    currentStroke = null;
   }
 }
 
