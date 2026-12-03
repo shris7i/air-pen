@@ -9,7 +9,6 @@ let currentStroke = [];
 let drawing = false;
 let smoothX = null;
 let smoothY = null;
-let lastClearTime = 0;
 
 function resizeCanvas() {
   const oldWidth = canvas.width || window.innerWidth;
@@ -67,7 +66,7 @@ window.addEventListener('keydown', (e) => {
 // MediaPipe hand landmark indices:
 // Index: tip=8, pip=6 | Middle: tip=12, pip=10 | Ring: tip=16, pip=14 | Pinky: tip=20, pip=18
 function isFingerExtended(landmarks, tipIdx, pipIdx) {
-  return landmarks[tipIdx].y < landmarks[pipIdx].y - 0.02;
+  return landmarks[tipIdx].y < landmarks[pipIdx].y - 0.01;
 }
 
 function getGestureMode(landmarks) {
@@ -76,21 +75,14 @@ function getGestureMode(landmarks) {
   const ringUp = isFingerExtended(landmarks, 16, 14);
   const pinkyUp = isFingerExtended(landmarks, 20, 18);
 
-  // Pinch check between thumb tip (4) and index tip (8)
-  const dx = landmarks[4].x - landmarks[8].x;
-  const dy = landmarks[4].y - landmarks[8].y;
-  const pinchDist = Math.hypot(dx, dy);
+  const otherFingersUp = [middleUp, ringUp, pinkyUp].filter(Boolean).length;
 
-  if (pinchDist < 0.045 && !middleUp && !ringUp && !pinkyUp) {
-    return 'clear';
-  }
-
-  // Only index finger raised -> draw
-  if (indexUp && !middleUp && !ringUp && !pinkyUp) {
+  // Draw when index finger is raised and hand isn't wide open (2+ other fingers up)
+  if (indexUp && otherFingersUp <= 1) {
     return 'draw';
   }
 
-  // Any other pose (open palm, fist, etc.) -> hover / lift pen
+  // Open palm / 2+ other fingers raised or index lowered -> hover / lift pen
   return 'hover';
 }
 
@@ -138,14 +130,6 @@ function onResults(results) {
 
   const landmarks = results.multiHandLandmarks[0];
   const mode = getGestureMode(landmarks);
-
-  if (mode === 'clear') {
-    const now = Date.now();
-    if (now - lastClearTime > 1200) {
-      clearCanvas();
-      lastClearTime = now;
-    }
-  }
 
   const tip = landmarks[8];
   const x = tip.x * canvas.width;
