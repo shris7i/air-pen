@@ -8,8 +8,6 @@ let strokes = [];
 let currentStroke = null;
 let smoothX = null;
 let smoothY = null;
-let openHandStartTime = null;
-let lastClearTime = 0;
 
 function resizeCanvas() {
   const oldWidth = canvas.width || window.innerWidth;
@@ -69,43 +67,17 @@ function dist(a, b) {
 
 function isFingerExtended(landmarks, tipIdx, pipIdx) {
   const wrist = landmarks[0];
-  return dist(landmarks[tipIdx], wrist) > dist(landmarks[pipIdx], wrist) * 1.08;
+  return dist(landmarks[tipIdx], wrist) > dist(landmarks[pipIdx], wrist) * 1.1;
 }
 
-// Check thumb extension by comparing thumb tip (4) vs IP joint (3) distance from pinky MCP (17)
-// and index MCP (5) so it works across different hand angles
-function isThumbExtended(landmarks) {
-  const pinkyBase = landmarks[17];
-  const indexBase = landmarks[5];
-  const tipToPinky = dist(landmarks[4], pinkyBase);
-  const ipToPinky = dist(landmarks[3], pinkyBase);
-  const tipToIndex = dist(landmarks[4], indexBase);
-  const ipToIndex = dist(landmarks[3], indexBase);
-
-  return tipToPinky > ipToPinky * 1.08 && tipToIndex > ipToIndex * 1.08;
-}
-
-function getHandMode(landmarks) {
-  const thumbUp = isThumbExtended(landmarks);
+function shouldDrawWithHand(landmarks) {
   const indexUp = isFingerExtended(landmarks, 8, 6);
   const middleUp = isFingerExtended(landmarks, 12, 10);
   const ringUp = isFingerExtended(landmarks, 16, 14);
   const pinkyUp = isFingerExtended(landmarks, 20, 18);
 
   const otherExtendedCount = [middleUp, ringUp, pinkyUp].filter(Boolean).length;
-
-  // All 5 fingers spread open -> candidate for clear
-  if (thumbUp && indexUp && middleUp && ringUp && pinkyUp) {
-    return 'allFive';
-  }
-
-  // Index finger pointing alone -> draw
-  if (indexUp && otherExtendedCount === 0) {
-    return 'draw';
-  }
-
-  // Any other pose -> hover / pause
-  return 'hover';
+  return indexUp && otherExtendedCount === 0;
 }
 
 function drawStrokes() {
@@ -154,33 +126,11 @@ function onResults(results) {
     currentStroke = null;
     smoothX = null;
     smoothY = null;
-    openHandStartTime = null;
     return;
   }
 
   const landmarks = handsList[0];
-  const rawMode = getHandMode(landmarks);
-  const now = Date.now();
-
-  let isDrawing = false;
-
-  if (rawMode === 'allFive') {
-    currentStroke = null;
-    if (openHandStartTime === null) {
-      openHandStartTime = now;
-    } else if (now - openHandStartTime >= 250 && now - lastClearTime > 1500) {
-      clearCanvas();
-      lastClearTime = now;
-      openHandStartTime = null;
-    }
-  } else {
-    openHandStartTime = null;
-    if (rawMode === 'draw') {
-      isDrawing = true;
-    } else {
-      currentStroke = null;
-    }
-  }
+  const isDrawing = shouldDrawWithHand(landmarks);
 
   const tip = landmarks[8];
   const x = tip.x * canvas.width;
@@ -214,6 +164,8 @@ function onResults(results) {
       strokes.push(currentStroke);
     }
     currentStroke.push({ x: smoothX, y: smoothY });
+  } else {
+    currentStroke = null;
   }
 }
 
